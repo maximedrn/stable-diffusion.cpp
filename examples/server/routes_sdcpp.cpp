@@ -401,6 +401,7 @@ static json make_capabilities_json(ServerRuntime& runtime) {
     result["features"]               = top_level_features;
     result["features_by_mode"]       = features_by_mode;
     result["control_net_models"]     = control_net_models;
+    result["inpaint_match_grain"]    = runtime.svr_params->inpaint_match_grain;
     if (std::find(control_net_models.begin(), control_net_models.end(),
                   k_inpaint_tile_control_id) != control_net_models.end()) {
         result["inpaint_tile_strength"] = runtime.svr_params->inpaint_tile_strength;

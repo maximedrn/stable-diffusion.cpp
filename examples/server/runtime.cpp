@@ -293,6 +293,9 @@ ArgOptions SDSvrParams::get_options() {
     options.bool_options = {
         {"", "--color", "colors the logging tags according to level", true, &color},
         {"", "--no-media-view", "disable media file viewing", false, &media_view},
+        {"", "--inpaint-match-grain",
+         "match source luminance grain over the decoded inpaint mask",
+         true, &inpaint_match_grain},
     };
 
     auto on_help_arg = [&](int, const char**, int, bool& valid) {
