@@ -84,6 +84,9 @@ namespace sd::dgl {
             options.denoise_mask = &float_tensor(args, "denoise_mask");
         }
         options.mask_input = get_bool(args, "mask_input");
+        options.color_guide_strength = float(get_number(args, "color_guide_strength"));
+        if (args.count("color_guide_mask"))
+            options.color_guide_mask = &float_tensor(args, "color_guide_mask");
         options.extra_args = get_string(args, "extra_args");
         if (args.count("finish"))
             options.finish = get_bool(args, "finish");
