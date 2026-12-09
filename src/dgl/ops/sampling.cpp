@@ -1,10 +1,12 @@
 #include "dgl/ops/sampling.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "core/util.h"
 #include "dgl/models/dit.h"
 #include "dgl/models/fwd.h"
+#include "dgl/ops/inpaint_color_guide.h"
 #include "dgl/ops/predictor.h"
 #include "dgl/ops/sampling_observer.h"
 #include "dgl/run_events.h"
@@ -63,6 +65,22 @@ namespace sd::dgl::ops {
         const Tensor<float> empty;
         const auto& mask         = options.denoise_mask ? *options.denoise_mask : empty;
         const auto& base         = options.denoise_mask ? *options.base : empty;
+        std::optional<InpaintColorGuide> color_guide;
+        if (options.color_guide_strength > 0.f) {
+            const auto& shape = input.shape();
+            if (shape.size() != 4 || shape[2] != 4 || shape[3] != 1 || base.empty() ||
+                !options.color_guide_mask ||
+                options.color_guide_mask->shape() != std::vector<int64_t>{shape[0], shape[1], 1, 1})
+                throw std::runtime_error("color guidance requires a masked SD 1.x image latent");
+            const auto& color_mask = options.color_guide_mask->values();
+            if (!std::all_of(color_mask.begin(), color_mask.end(), [](float value) {
+                    return value >= 0.f && value <= 1.f;
+                }))
+                throw std::runtime_error("color guide mask values must be between zero and one");
+            color_guide.emplace(static_cast<size_t>(shape[0]), static_cast<size_t>(shape[1]),
+                                base.values(), color_mask);
+            LOG_INFO("inpaint color guidance enabled (strength=%.3f)", options.color_guide_strength);
+        }
         const bool terminal_zero = sigmas.back() == 0.f;
         SamplingObservation observation({model, events, static_cast<int>(sigmas.size() - 1), terminal_zero, parameterization}, options.observer);
         const auto evaluate = [&](const Tensor<float>& x, float sigma, int index) {
@@ -84,6 +102,16 @@ namespace sd::dgl::ops {
             const auto observed_step = observation.step(sigma, step);
             observation.before_prediction(observed_step, x);
             auto prediction = prediction_run.evaluate(x, sigma, step);
+            if (color_guide) {
+                const float progress = static_cast<float>(step.index) /
+                                       static_cast<float>(sigmas.size() - 1);
+                const float fade = std::clamp(std::min((progress - 0.1f) / 0.2f,
+                                                       (1.f - progress) / 0.2f), 0.f, 1.f);
+                auto* unconditional = prediction.pred_uncond.empty() ? nullptr
+                                                                    : &prediction.pred_uncond.values();
+                color_guide->apply(prediction.pred.values(), fade * options.color_guide_strength,
+                                   unconditional);
+            }
             step.blend_mask(prediction.pred);
             observation.after_prediction(observed_step, x, prediction);
             return prediction;
