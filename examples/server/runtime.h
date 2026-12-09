@@ -31,6 +31,7 @@ struct SDSvrParams {
     int completed_ttl_seconds = 600;
     int weight_residency_ttl  = -1;
     float inpaint_tile_strength = 0.f;
+    bool inpaint_match_grain  = false;
     std::string serve_html_path;
     std::string dgl_dir = "dgl";
     bool media_view = true;

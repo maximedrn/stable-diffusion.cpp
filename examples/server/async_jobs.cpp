@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -15,6 +16,7 @@
 #include "common/log.h"
 #include "common/media_io.h"
 #include "common/resource_owners.hpp"
+#include "grain_match.h"
 #include "model_catalog.h"
 
 class JobCancellationMonitor {
@@ -405,11 +407,19 @@ bool execute_img_gen_job(ServerRuntime& runtime,
     }
 
     update_job_progress(job, "encoding", "image", -1, 0, num_results, "images");
+    const auto& params = job.img_gen.gen_params;
+    const uint32_t grain_seed = params.seed.value_or(-1) >= 0
+                                    ? static_cast<uint32_t>(*params.seed)
+                                    : static_cast<uint32_t>(std::hash<std::string>{}(job.id));
     for (int i = 0; i < num_results; ++i) {
         if (results[i].data == nullptr) {
             continue;
         }
 
+        if (runtime.svr_params->inpaint_match_grain) {
+            match_image_grain(params.init_image.get(), params.mask_image.get(),
+                              results[i], grain_seed + static_cast<uint32_t>(i));
+        }
         const std::string metadata = job.img_gen.gen_params.embed_image_metadata
                                          ? results.generation_info(i)
                                          : "";
