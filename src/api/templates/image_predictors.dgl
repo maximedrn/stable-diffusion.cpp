@@ -1,7 +1,9 @@
 {% if flags.reference_image_guidance %}
     unconditional_text = encode_prompt(text, {{negative_prompt_input}}, width = width, height = height{{unconditional_prompt_options}})
 {% endif %}
-{% if flags.controlnet %}
+{% if flags.multi_control %}
+{{multi_control_conditioning}}
+{% elif flags.controlnet %}
     controlled_positive = controlnet::apply(positive, control_model, {{control_hint}}, strength = control_strength, type = {{control_type}})
     controlled_negative = controlnet::apply(negative, control_model, {{control_hint}}, strength = control_strength, type = {{control_type}})
 {% if flags.reference_image_guidance %}

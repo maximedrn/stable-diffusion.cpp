@@ -144,10 +144,9 @@ static void add_startup_index_shards(ServerFileAccess& policy, const fs::path& i
 }
 
 void add_startup_model_sources(ServerFileAccess& policy, const SDContextParams& config) {
-    for (const auto& slot : k_model_slots) {
-        const auto& source = config.*slot.field;
-        if (source.empty() || slot.field == &SDContextParams::tokenizer)
-            continue;
+    auto add_model = [&](const std::string& source) {
+        if (source.empty())
+            return;
         const auto path     = fs::absolute(fs::u8path(source));
         const auto resolved = fs::weakly_canonical(path);
         policy.configured_files.insert(model_path_key(resolved));
@@ -155,7 +154,12 @@ void add_startup_model_sources(ServerFileAccess& policy, const SDContextParams& 
             policy.model_bundles.push_back(resolved);
         else if (path.extension() == ".json")
             add_startup_index_shards(policy, path);
-    }
+    };
+    for (const auto& slot : k_model_slots)
+        if (slot.field != &SDContextParams::tokenizer)
+            add_model(config.*slot.field);
+    for (const auto& model : config.control_net_models)
+        add_model(model.second);
 
     auto add_tokenizer = [&](const std::string& path) {
         if (!path.empty())

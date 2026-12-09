@@ -284,6 +284,12 @@ ArgOptions SDSvrParams::get_options() {
          &completed_ttl_seconds},
     };
 
+    options.float_options = {
+        {"", "--inpaint-tile-strength",
+         "guide masked SD 1.x generation from the source with the tile ControlNet [0, 1] (default: 0)",
+         &inpaint_tile_strength},
+    };
+
     options.bool_options = {
         {"", "--color", "colors the logging tags according to level", true, &color},
         {"", "--no-media-view", "disable media file viewing", false, &media_view},
@@ -339,6 +345,12 @@ bool SDSvrParams::validate() {
 
     if (completed_ttl_seconds < 0) {
         LOG_ERROR("error: completed_ttl_seconds must be non-negative");
+        return false;
+    }
+
+    if (!std::isfinite(inpaint_tile_strength) ||
+        inpaint_tile_strength < 0.f || inpaint_tile_strength > 1.f) {
+        LOG_ERROR("--inpaint-tile-strength must be in [0, 1]");
         return false;
     }
 

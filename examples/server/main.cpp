@@ -267,6 +267,11 @@ static void parse_args(int argc,
         print_usage(argv[0], options_vec);
         exit(1);
     }
+    if (svr_params.inpaint_tile_strength > 0.f &&
+        ctx_params.control_net_models.count(k_inpaint_tile_control_id) == 0) {
+        LOG_ERROR("--inpaint-tile-strength requires --control-net-model tile=PATH");
+        exit(1);
+    }
 }
 
 void sd_log_cb(enum sd_log_level_t level, const char* log, void* data) {
