@@ -299,6 +299,7 @@ static void add_context_specs(std::vector<ParamSpec>& specs) {
     ctx.string("clip_vision_path", &sd::ContextConfig::clip_vision_path);
     ctx.integer("conditioning_cache_size", &sd::ContextConfig::conditioning_cache_size, 0, INT32_MAX);
     ctx.string("control_net_path", &sd::ContextConfig::control_net_path);
+    ctx.string("control_net_models", &sd::ContextConfig::control_net_models);
     ctx.string("max_ram", &sd::ContextConfig::max_ram);
     ctx.boolean("diffusion_conv_direct", &sd::ContextConfig::diffusion_conv_direct);
     ctx.boolean("diffusion_flash_attn", &sd::ContextConfig::diffusion_flash_attn);
@@ -368,6 +369,10 @@ static void add_generation_specs(std::vector<ParamSpec>& specs) {
 
     img.integer("batch_count", &sd::ImageConfig::batch_count, 1, INT32_MAX);
     img.image("control_image", &sd::ImageConfig::control_image);
+    img.array("control_images", &sd::ImageConfig::control_images, &sd::ImageConfig::control_images_count);
+    img.array("control_strengths", &sd::ImageConfig::control_strengths, &sd::ImageConfig::control_strengths_count);
+    img.array("control_prompt_priorities", &sd::ImageConfig::control_prompt_priorities, &sd::ImageConfig::control_prompt_priorities_count);
+    img.string("control_model_ids", &sd::ImageConfig::control_model_ids);
     img.number("control_strength", &sd::ImageConfig::control_strength, 0, std::numeric_limits<float>::max());
     img.choice("control_type", &sd::ImageConfig::control_type, str_to_sd_control_type, SD_CONTROL_TYPE_COUNT);
     img.image("mask_image", &sd::ImageConfig::mask_image);

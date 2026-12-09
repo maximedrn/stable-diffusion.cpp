@@ -86,6 +86,7 @@ namespace sd {
         const char* audio_encoder_path{};
         const char* taesd_path{};
         const char* control_net_path{};
+        const char* control_net_models{};
         const sd_embedding_t* embeddings{};
         uint32_t embedding_count{};
         const char* tensor_type_rules{};
@@ -161,6 +162,13 @@ namespace sd {
         int batch_count{};
         sd::Image control_image{};
         float control_strength{};
+        sd::Image* control_images{};
+        int control_images_count{};
+        const float* control_strengths{};
+        int control_strengths_count{};
+        const int32_t* control_prompt_priorities{};
+        int control_prompt_priorities_count{};
+        const char* control_model_ids{};
         sd::TilingConfig vae_tiling_params{};
         sd::CacheConfig cache{};
         HiresConfig hires{};

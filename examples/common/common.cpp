@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -660,6 +661,34 @@ ArgOptions SDContextParams::get_options() {
 
     options.manual_options = {
         {"",
+         "--control-net-model",
+         "register a named ControlNet for inpainting (id=path, repeatable)",
+         [this](int argc, const char** argv, int index) {
+             if (++index >= argc) {
+                 LOG_ERROR("--control-net-model requires id=path");
+                 return -1;
+             }
+             const auto assignment = argv_to_utf8(index, argv);
+             const auto separator  = assignment.find('=');
+             if (separator == std::string::npos || separator == 0 || separator + 1 == assignment.size()) {
+                 LOG_ERROR("--control-net-model requires a nonempty id and path");
+                 return -1;
+             }
+             const auto id = assignment.substr(0, separator);
+             if (id.size() > 128 || !std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+                 })) {
+                 LOG_ERROR("--control-net-model ID must use up to 128 ASCII letters, digits, or - _ .");
+                 return -1;
+             }
+             if (!control_net_models.emplace(id, assignment.substr(separator + 1)).second) {
+                 LOG_ERROR("duplicate --control-net-model ID: %s", id.c_str());
+                 return -1;
+             }
+             return 1;
+         }},
+        {"",
          "--linear-scale",
          "linear input scale override (float, default: 0 = model default, 1 = no scaling)",
          [this](int argc, const char** argv, int index) {
@@ -902,6 +931,14 @@ bool SDContextParams::validate(SDMode mode) {
         }
     }
 
+    for (const auto& [id, path] : control_net_models) {
+        std::error_code error;
+        if (!fs::is_regular_file(fs::u8path(path), error)) {
+            LOG_ERROR("missing ControlNet model file for ID: %s", id.c_str());
+            return false;
+        }
+    }
+
     if (!to_context_opt()) {
         LOG_ERROR("%s", sd_get_last_error());
         return false;
@@ -1061,6 +1098,8 @@ SDOptPtr SDContextParams::to_context_opt() {
     opt.set_string("audio_encoder_path", audio_encoder_path);
     opt.set_string("taesd_path", taesd_path);
     opt.set_string("control_net_path", control_net_path);
+    if (!control_net_models.empty())
+        opt.set_string("control_net_models", json(control_net_models).dump());
     if (!ip_adapter_path.empty())
         opt.set_string("ip_adapter_path", ip_adapter_path);
     if (!motion_module_path.empty())
@@ -2143,7 +2182,8 @@ static void load_json_input(const json& object, const char* key, Field& out) {
 /** Populates generation params from a JSON payload (server APIs); returns false on any malformed field. */
 bool SDGenerationParams::from_json_str(
     const std::string& json_str,
-    const std::function<std::string(const std::string&)>& lora_path_resolver) try {
+    const std::function<std::string(const std::string&)>& lora_path_resolver,
+    const std::map<std::string, std::string>* control_net_models) try {
     json j;
     try {
         j = json::parse(json_str);
@@ -2161,6 +2201,31 @@ bool SDGenerationParams::from_json_str(
         (j.contains("increase_ref_index") && j["increase_ref_index"] != false))
         throw std::invalid_argument("reference overrides require a DGL script");
     auto load_if_exists = [&](const char* key, auto& out) { load_json_input(j, key, out); };
+
+    const auto controls = j.find("controls");
+    if (controls != j.end()) {
+        if (!control_net_models || j.contains("control_image") || j.contains("control_strength") ||
+            !controls->is_array() || controls->empty() ||
+            controls->size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            return false;
+        }
+        for (const auto& control : *controls) {
+            if (!control.is_object() || !control.contains("model") || !control.at("model").is_string() ||
+                !control.contains("image") || !control.at("image").is_string() ||
+                !control.contains("strength") || !control.at("strength").is_number() ||
+                (control.contains("prompt_priority") && !control.at("prompt_priority").is_boolean())) {
+                return false;
+            }
+            const auto& id    = control.at("model").get_ref<const std::string&>();
+            const auto weight = control.at("strength").get<double>();
+            const auto model  = control_net_models->find(id);
+            std::error_code error;
+            if (model == control_net_models->end() || !fs::is_regular_file(fs::u8path(model->second), error) ||
+                !std::isfinite(weight) || weight < 0 || weight > 2) {
+                return false;
+            }
+        }
+    }
 
     load_if_exists("prompt", prompt);
     load_if_exists("negative_prompt", negative_prompt);
@@ -2273,6 +2338,24 @@ bool SDGenerationParams::from_json_str(
         !load_image("control_image", 3, control_image) ||
         !load_image("ip_adapter_image", 3, ip_adapter_image)) {
         return false;
+    }
+    if (controls != j.end()) {
+        if (!init_image.get().data || !mask_image.get().data || hires_enabled.value_or(false))
+            return false;
+        control_images.clear();
+        control_strengths.clear();
+        control_prompt_priorities.clear();
+        control_model_ids.clear();
+        for (const auto& control : *controls) {
+            SDImageOwner image;
+            if (!decode_base64_image(control.at("image").get_ref<const std::string&>(), 0, 0, 0, image) ||
+                image.get().width != init_image.get().width || image.get().height != init_image.get().height)
+                return false;
+            control_images.push_back(std::move(image));
+            control_strengths.push_back(control.at("strength").get<float>());
+            control_prompt_priorities.push_back(control.value("prompt_priority", false) ? 1 : 0);
+            control_model_ids.push_back(control.at("model").get<std::string>());
+        }
     }
     const bool has_control_video = j.contains("control_video") && !j.at("control_video").is_null();
     if (!parse_image_array_json_field(j, "ref_images", 0, ref_images) ||
@@ -2680,8 +2763,19 @@ SDOptPtr SDGenerationParams::to_image_opt() {
     opt.set_int("seed", seed);
     opt.set_int("batch_count", batch_count);
     opt.set_int("qwen_image_layers", qwen_image_layers);
-    opt.set_image("control_image", control_image.get());
-    opt.set_float("control_strength", control_strength);
+    if (control_images.empty()) {
+        opt.set_image("control_image", control_image.get());
+        opt.set_float("control_strength", control_strength);
+    } else {
+        std::vector<SDImage> control_image_views;
+        control_image_views.reserve(control_images.size());
+        for (const auto& image : control_images)
+            control_image_views.push_back(image.get());
+        opt.set_images("control_images", control_image_views.data(), control_image_views.size());
+        opt.set_floats("control_strengths", control_strengths.data(), control_strengths.size());
+        opt.set_ints("control_prompt_priorities", control_prompt_priorities.data(), control_prompt_priorities.size());
+        opt.set_string("control_model_ids", json(control_model_ids).dump());
+    }
     opt.set_string("control_type", control_type);
     opt.set_image("ip_adapter_image", ip_adapter_image.get());
     opt.set_float("ip_adapter_strength", ip_adapter_strength);

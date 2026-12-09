@@ -145,6 +145,7 @@ struct SDContextParams {
     std::string taesd_path;
     std::string esrgan_path;
     std::string control_net_path;
+    std::map<std::string, std::string> control_net_models;
     std::string ip_adapter_path;
     std::string motion_module_path;
     std::string embedding_dir;
@@ -301,6 +302,10 @@ struct SDGenerationParams {
     std::vector<SDAudioOwner> ref_audios;
     SDImageOwner mask_image;
     SDImageOwner control_image;
+    std::vector<SDImageOwner> control_images;
+    std::vector<float> control_strengths;
+    std::vector<int32_t> control_prompt_priorities;
+    std::vector<std::string> control_model_ids;
     SDImageOwner ip_adapter_image;
     std::vector<SDImageOwner> control_frames;
 
@@ -318,7 +323,8 @@ struct SDGenerationParams {
     SDGenerationParams& operator=(SDGenerationParams&& other) noexcept = default;
     ArgOptions get_options();
     bool from_json_str(const std::string& json_str,
-                       const std::function<std::string(const std::string&)>& lora_path_resolver = {});
+                       const std::function<std::string(const std::string&)>& lora_path_resolver = {},
+                       const std::map<std::string, std::string>* control_net_models = nullptr);
     bool parse_prompt_images_json(const std::string& json_str);
     bool decode_control_video(sd_ctx_t* ctx, const sd_ctx_opt_t* model_options = nullptr);
     bool initialize_cache_params();

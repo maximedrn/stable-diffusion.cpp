@@ -13,6 +13,15 @@
 
 namespace fs = std::filesystem;
 
+static bool supports_named_controlnets(const json& recipe) {
+    if (recipe.is_null())
+        return false;
+    const auto& features = recipe.at("effective_features");
+    return features.at("controlnet").get<bool>() &&
+           features.at("img2img").get<bool>() &&
+           features.at("mask_image").get<bool>();
+}
+
 static bool parse_cache_mode(const std::string& value, std::string& mode) {
     const std::string canonical = value == "cache-dit" ? "cache_dit" : value;
     SDOptPtr opt(sd_img_gen_opt_create());
@@ -296,6 +305,14 @@ static json make_capabilities_json(ServerRuntime& runtime) {
     }
 
     const json generation_features = model_generation_features(runtime);
+    json control_net_models        = json::array();
+    if (supports_img && supports_named_controlnets(runtime.models->current_recipe)) {
+        for (const auto& [id, path] : runtime.ctx_params->control_net_models) {
+            std::error_code error;
+            if (fs::is_regular_file(fs::u8path(path), error))
+                control_net_models.push_back(id);
+        }
+    }
     auto recipe_features           = [&](json features, bool video) {
         features["init_image"] = generation_features.at(video ? "init_image" : "img2img");
         for (const char* key : {"mask_image", "ref_images", "end_image", "control_frames", "ref_videos", "ref_audios", "ref_video_audios", "lora", "vae_tiling", "cache", "preview"}) {
@@ -307,6 +324,7 @@ static json make_capabilities_json(ServerRuntime& runtime) {
         if (!video) {
             features["mask_image"]       = generation_features.at("mask_image").get<bool>() && generation_features.at("img2img").get<bool>();
             features["control_image"]    = generation_features.at("controlnet").get<bool>() || generation_features.at("control_image").get<bool>();
+            features["control_images"]   = !control_net_models.empty();
             features["ip_adapter_image"] = generation_features.at("ip_adapter");
         }
         return features;
@@ -382,23 +400,63 @@ static json make_capabilities_json(ServerRuntime& runtime) {
     result["output_formats_by_mode"] = output_formats_by_mode;
     result["features"]               = top_level_features;
     result["features_by_mode"]       = features_by_mode;
+    result["control_net_models"]     = control_net_models;
+    if (std::find(control_net_models.begin(), control_net_models.end(),
+                  k_inpaint_tile_control_id) != control_net_models.end()) {
+        result["inpaint_tile_strength"] = runtime.svr_params->inpaint_tile_strength;
+    }
     result["loras"]                  = available_loras;
     result["upscalers"]              = available_upscalers;
     result["preview_modes"]          = make_preview_modes_json();
     return result;
 }
 
+static bool add_inpaint_tile(const json& body,
+                            const ServerRuntime& runtime,
+                            const json& recipe,
+                            SDGenerationParams& params) {
+    const float strength = runtime.svr_params->inpaint_tile_strength;
+    const auto& ids      = params.control_model_ids;
+    if (strength == 0.f || !params.init_image.get().data ||
+        !params.mask_image.get().data || params.hires_enabled.value_or(false) ||
+        params.control_image.get().data || body.contains("control_strength") ||
+        runtime.ctx_params->control_net_models.count(k_inpaint_tile_control_id) == 0 ||
+        !supports_named_controlnets(recipe) ||
+        std::find(ids.begin(), ids.end(), k_inpaint_tile_control_id) != ids.end()) {
+        return true;
+    }
+
+    SDImageOwner guide = params.init_image;
+    if (!guide.get().data)
+        return false;
+    params.control_images.push_back(std::move(guide));
+    params.control_strengths.push_back(strength);
+    params.control_prompt_priorities.push_back(0);
+    params.control_model_ids.push_back(k_inpaint_tile_control_id);
+    return true;
+}
+
 static bool parse_img_gen_request(const json& body,
                                   ServerRuntime& runtime,
+                                  const json& recipe,
                                   ImgGenJobRequest& request,
                                   std::string& error_message) {
     request.gen_params = *runtime.default_gen_params;
 
+    if (body.contains("controls") && !supports_named_controlnets(recipe)) {
+        error_message = "the requested model does not support named ControlNets for inpainting";
+        return false;
+    }
+
     refresh_lora_cache(runtime);
     if (!request.gen_params.from_json_str(body.dump(), [&](const std::string& path) {
             return get_lora_full_path(runtime, path);
-        })) {
+        }, &runtime.ctx_params->control_net_models)) {
         error_message = "invalid generation parameters";
+        return false;
+    }
+    if (!add_inpaint_tile(body, runtime, recipe, request.gen_params)) {
+        error_message = "could not allocate the source image for ControlNet Tile";
         return false;
     }
 
@@ -470,8 +528,10 @@ bool parse_native_job_request(const json& body, ServerRuntime& runtime, AsyncGen
             return false;
         }
     }
-    if (job.kind != AsyncJobKind::VidGen)
-        return parse_img_gen_request(body, runtime, job.img_gen, error_message);
+    if (job.kind != AsyncJobKind::VidGen) {
+        const json& recipe = job.model ? job.model->recipe : runtime.models->current_recipe;
+        return parse_img_gen_request(body, runtime, recipe, job.img_gen, error_message);
+    }
     if (!parse_vid_gen_request(body, runtime, job.vid_gen, error_message))
         return false;
     // A selected model is only active once the job starts, so its frame count is not known yet.
