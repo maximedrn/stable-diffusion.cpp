@@ -28,6 +28,8 @@ namespace sd::dgl {
             float eta                             = 1.f;
             const sd::Tensor<float>* base         = nullptr;
             const sd::Tensor<float>* denoise_mask = nullptr;
+            const sd::Tensor<float>* color_guide_mask = nullptr;
+            float color_guide_strength = 0.f;
             bool mask_input                       = false;
             std::string extra_args;
             std::optional<bool> finish;

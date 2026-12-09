@@ -10,6 +10,19 @@
     controlled_unconditional = controlnet::apply(unconditional_text, control_model, {{control_hint}}, strength = control_strength, type = {{control_type}})
 {% endif %}
 {% endif %}
+{% if flags.inpaint_reference_appearance %}
+    appearance_vision = load_vision_encoder(appearance_vision_path, backend = "cpu", wtype = "f16")
+    appearance_adapter = ip_adapter::load(appearance_adapter_path, family = "sd1")
+    appearance_features = encode_vision(appearance_vision, source, pooled = false, clip_skip = 2)
+    appearance_blank = encode_vision(appearance_vision, source, pooled = false, clip_skip = 2, zero_input = true)
+    appearance_tokens = ip_adapter::project(appearance_adapter, appearance_features)
+    appearance_blank_tokens = ip_adapter::project(appearance_adapter, appearance_blank)
+    appearance_positive = ip_adapter::apply({{appearance_positive_condition}}, appearance_adapter, appearance_tokens, strength = appearance_strength)
+    appearance_negative = ip_adapter::apply({{appearance_negative_condition}}, appearance_adapter, appearance_blank_tokens, strength = appearance_strength)
+{% if flags.image_guidance %}
+    appearance_image_only = ip_adapter::apply({{appearance_image_only_condition}}, appearance_adapter, appearance_tokens, strength = appearance_strength)
+{% endif %}
+{% endif %}
     pos = predictor(model, {{positive_condition}}{{predictor_options}})
     neg = predictor({{negative_model}}, {{negative_condition}}{{negative_predictor_options}})
 {% if flags.image_guidance %}
