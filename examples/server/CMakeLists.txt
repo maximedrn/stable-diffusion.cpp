@@ -1,6 +1,8 @@
 set(TARGET sd-server)
 
 option(SD_SERVER_BUILD_FRONTEND "Build server frontend with pnpm" ON)
+option(SD_SERVER_IMAGE_GUIDES "Build image guide annotation into sd-server" OFF)
+set(SD_GUIDE_ORT_ROOT "" CACHE PATH "Root of the ONNX Runtime C/C++ distribution")
 
 set(FRONTEND_DIR "${CMAKE_CURRENT_SOURCE_DIR}/frontend")
 set(GENERATED_HTML_HEADER "${FRONTEND_DIR}/dist/gen_index_html.h")
@@ -122,6 +124,27 @@ target_include_directories(${TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 install(TARGETS ${TARGET} RUNTIME)
 target_link_libraries(${TARGET} PRIVATE stable-diffusion ${CMAKE_THREAD_LIBS_INIT})
 sd_add_download(${TARGET})
+if(SD_SERVER_IMAGE_GUIDES)
+    find_path(SD_GUIDE_ORT_INCLUDE onnxruntime_cxx_api.h
+        HINTS "${SD_GUIDE_ORT_ROOT}" PATH_SUFFIXES include include/onnxruntime/core/session REQUIRED)
+    find_library(SD_GUIDE_ORT_LIBRARY onnxruntime
+        HINTS "${SD_GUIDE_ORT_ROOT}" PATH_SUFFIXES lib lib64 REQUIRED)
+    target_sources(${TARGET} PRIVATE guide_annotator.cpp routes_guides.cpp)
+    target_compile_definitions(${TARGET} PRIVATE SD_SERVER_IMAGE_GUIDES)
+    target_include_directories(${TARGET} SYSTEM PRIVATE "${SD_GUIDE_ORT_INCLUDE}")
+    target_link_libraries(${TARGET} PRIVATE "${SD_GUIDE_ORT_LIBRARY}")
+    if(SD_WEBP)
+        target_compile_definitions(${TARGET} PRIVATE SD_GUIDE_USE_WEBP)
+        target_link_libraries(${TARGET} PRIVATE webp)
+    endif()
+    if(WIN32)
+        find_file(SD_GUIDE_ORT_DLL onnxruntime.dll
+            HINTS "${SD_GUIDE_ORT_ROOT}" PATH_SUFFIXES lib bin REQUIRED)
+        add_custom_command(TARGET ${TARGET} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SD_GUIDE_ORT_DLL}" "$<TARGET_FILE_DIR:${TARGET}>")
+        install(FILES "${SD_GUIDE_ORT_DLL}" DESTINATION bin)
+    endif()
+endif()
 
 # due to httplib; it contains a pragma for MSVC, but other things need explicit flags
 if(WIN32 AND NOT MSVC)

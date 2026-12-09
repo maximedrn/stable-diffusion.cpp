@@ -1,13 +1,16 @@
 #include "server_access.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string_view>
 
 #include "runtime.h"
+#include "routes_guides.h"
 
 static bool is_registered_option(const std::vector<ArgOptions>& groups, std::string_view name) {
     const auto contains = [name](const auto& options) {
@@ -93,8 +96,15 @@ static bool is_web_ui_request(const httplib::Request& req) {
     return req.method == "GET" && req.path == "/";
 }
 
+static const std::vector<std::string>& request_api_keys(const SDSvrParams& params, const httplib::Request& req) {
+    if (req.path == k_image_guides_path && !params.guide_api_keys.empty()) {
+        return params.guide_api_keys;
+    }
+    return params.api_keys;
+}
+
 static bool requires_api_key(const SDSvrParams& params, const httplib::Request& req) {
-    return !params.api_keys.empty() && req.method != "OPTIONS" && !is_web_ui_request(req);
+    return !request_api_keys(params, req).empty() && req.method != "OPTIONS" && !is_web_ui_request(req);
 }
 
 static bool api_key_matches(const std::vector<std::string>& keys, std::string_view key) {
@@ -216,12 +226,16 @@ SDHttpServer::SDHttpServer(const SDSvrParams& params) {
             res.status            = 204;
             return HandlerResponse::Handled;
         }
-        if (requires_api_key(params, req) && !has_valid_api_key(req, params.api_keys)) {
+        if (requires_api_key(params, req) && !has_valid_api_key(req, request_api_keys(params, req))) {
             res.status = 401;
             res.set_header("WWW-Authenticate", "Bearer realm=\"sd-server\"");
             res.set_content(R"({"error":{"code":401,"message":"Invalid API Key","type":"authentication_error"}})",
                             "application/json");
-            close_after_response_ = true;
+            if (req.path == k_image_guides_path) {
+                close_after_response();
+            } else {
+                close_after_response_ = true;
+            }
             return HandlerResponse::Handled;
         }
         return HandlerResponse::Unhandled;
@@ -243,6 +257,41 @@ SDHttpServer::SDHttpServer(const SDSvrParams& params) {
 }
 
 thread_local bool SDHttpServer::close_after_response_ = false;
+thread_local bool SDHttpServer::drain_rejected_upload_ = false;
+
+void SDHttpServer::close_after_response() {
+    close_after_response_ = true;
+    drain_rejected_upload_ = true;
+}
+
+static void finish_rejected_upload(socket_t socket) {
+    // A close with unread data can reset the connection before the client receives its response.
+    // Send FIN first and discard only a bounded amount of data from the peer.
+#ifdef _WIN32
+    shutdown(socket, SD_SEND);
+#else
+    shutdown(socket, SHUT_WR);
+#endif
+    constexpr size_t drain_limit = 64 * 1024;
+    const std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    std::array<char, 4096> buffer{};
+    size_t read = 0;
+    while (read < drain_limit) {
+        const std::chrono::microseconds remaining =
+            std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0 ||
+            httplib::detail::select_read(socket, 0, static_cast<time_t>(remaining.count())) <= 0) {
+            break;
+        }
+        const ssize_t count = httplib::detail::read_socket(socket, buffer.data(),
+                                                           std::min(buffer.size(), drain_limit - read), 0);
+        if (count <= 0) {
+            break;
+        }
+        read += static_cast<size_t>(count);
+    }
+}
 
 // cpp-httplib can send Connection: close without stopping its keep-alive loop.
 // Stop the loop after early responses so unread request bytes are discarded.
@@ -258,12 +307,17 @@ bool SDHttpServer::process_and_close_socket(socket_t socket) {
         read_timeout_sec_, read_timeout_usec_, write_timeout_sec_, write_timeout_usec_,
         [&](httplib::Stream& stream, bool close_connection, bool& connection_closed) {
             close_after_response_ = false;
+            drain_rejected_upload_ = false;
             const bool written    = process_request(stream, remote_addr, remote_port, local_addr,
                                                     local_port, close_connection, connection_closed, nullptr);
             connection_closed |= close_after_response_;
             return written;
         });
-    httplib::detail::shutdown_socket(socket);
+    if (drain_rejected_upload_ && result) {
+        finish_rejected_upload(socket);
+    } else {
+        httplib::detail::shutdown_socket(socket);
+    }
     httplib::detail::close_socket(socket);
     return result;
 }

@@ -68,6 +68,10 @@ uint8_t* load_image_from_memory(const char* image_bytes,
                                 int expected_height  = 0,
                                 int expected_channel = 3);
 
+bool resize_rgb_image(const SDImage& source, uint8_t* pixels, int width, int height);
+bool resize_guide_plane(const float* source, int width, int height, int stride,
+                        float* pixels, int output_width, int output_height, bool cubic);
+
 int create_video_from_sd_images(const char* filename,
                                 SDImage* images,
                                 int num_images,
