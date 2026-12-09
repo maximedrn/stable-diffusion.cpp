@@ -118,6 +118,8 @@ model guide.
 
 ## LoRAs, adapters, and auxiliary models
 
+- [Image guides](image_guides.md) for ControlNet pose, soft edges, and depth
+
 - [ADetailer](adetailer.md)
 - [AnimateDiff](animatediff.md)
 - [IP-Adapter](ip_adapter.md)

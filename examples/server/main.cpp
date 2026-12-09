@@ -24,6 +24,7 @@
 #include "common/resource_owners.hpp"
 #include "model_catalog.h"
 #include "routes.h"
+#include "routes_guides.h"
 #include "runtime.h"
 
 #ifdef HAVE_INDEX_HTML
@@ -293,6 +294,21 @@ int main(int argc, const char** argv) {
     parse_args(argc, argv, svr_params, ctx_params, default_gen_params);
     const LogCallbackRegistration log_callback(sd_log_cb, &svr_params);
 
+#ifdef SD_SERVER_IMAGE_GUIDES
+    const char* const guide_directory = std::getenv("SD_GUIDE_MODEL_DIR");
+    if (guide_directory != nullptr && guide_directory[0] != '\0') {
+        svr_params.guide_model_dir = guide_directory;
+        const char* const guide_key = std::getenv("SD_GUIDE_API_KEY");
+        if (guide_key != nullptr && guide_key[0] != '\0') {
+            svr_params.guide_api_keys.emplace_back(guide_key);
+        }
+        if (svr_params.guide_api_keys.empty() && svr_params.api_keys.empty()) {
+            LOG_ERROR("Image guides require SD_GUIDE_API_KEY or a server API key");
+            return EXIT_FAILURE;
+        }
+    }
+#endif
+
     LOG_VERBOSE("version: %s", version_string().c_str());
     LOG_VERBOSE("%s", sd_get_system_info());
     LOG_DEBUG("%s", svr_params.to_string().c_str());
@@ -350,9 +366,16 @@ int main(int argc, const char** argv) {
         return 1;
     }
 
-    std::thread async_worker(async_job_worker, std::ref(runtime));
-
     SDHttpServer svr(svr_params);
+#ifdef SD_SERVER_IMAGE_GUIDES
+    try {
+        register_image_guide_endpoint(svr, svr_params);
+    } catch (const std::exception& error) {
+        LOG_ERROR("Image guide setup failed: %s", error.what());
+        return EXIT_FAILURE;
+    }
+#endif
+    std::thread async_worker(async_job_worker, std::ref(runtime));
 
     std::string index_html;
 #ifdef HAVE_INDEX_HTML

@@ -215,6 +215,7 @@ Browse the [documentation index](./docs/README.md) or jump to a topic:
 
 - [Getting started: build, Docker, CLI, and server](./docs/README.md#get-started)
 - [Models and components](./docs/models/README.md)
+- [Server image guides](./docs/models/image_guides.md)
 - [Generation and inputs](./docs/README.md#generation-and-inputs)
 - [DGL generation scripts](./docs/dgl.md)
 - [Devices and performance](./docs/README.md#devices-and-performance)

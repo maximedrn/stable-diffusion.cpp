@@ -11,6 +11,20 @@
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
 #include "stb_image_resize.h"
 
+bool resize_rgb_image(const SDImage& source, uint8_t* pixels, int width, int height) {
+    return stbir_resize_uint8(source.data, static_cast<int>(source.width),
+                              static_cast<int>(source.height), 0, pixels, width, height, 0, 3) != 0;
+}
+
+bool resize_guide_plane(const float* source, int width, int height, int stride,
+                        float* pixels, int output_width, int output_height, bool cubic) {
+    return stbir_resize_float_generic(source, width, height, stride * static_cast<int>(sizeof(float)),
+                                      pixels, output_width, output_height, 0, 1, -1, 0,
+                                      STBIR_EDGE_CLAMP,
+                                      cubic ? STBIR_FILTER_CATMULLROM : STBIR_FILTER_TRIANGLE,
+                                      STBIR_COLORSPACE_LINEAR, nullptr) != 0;
+}
+
 using MediaResult = std::unique_ptr<sd_dgl_result_t, decltype(&sd_dgl_result_free)>;
 
 static MediaResult run_media(const std::string& source, const sd_dgl_input_t* inputs = nullptr, size_t count = 0) {
