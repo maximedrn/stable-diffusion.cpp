@@ -142,7 +142,78 @@ namespace sd::api {
         request.fields["sample_options"] += inpaint ? ", base = base, denoise_mask = denoise_mask" : ", base = base, denoise_mask = mask_latent";
     }
 
+    static void image_control_list(GenerationTemplate& request) {
+        const auto& image = request.image;
+        const auto& settings = request.context.model.config.context;
+        if (request.definition.version != VERSION_SD1_INPAINT || image.hires.enabled ||
+            !image.init_image.data || !image.mask_image.data)
+            throw dgl::Error(SD_STATUS_UNSUPPORTED, "a control list requires SD 1.x inpainting without hires");
+
+        const auto maps = bound_tensors(request.options, "control_images");
+        const auto ids  = nlohmann::json::parse(text(image.control_model_ids), nullptr, false);
+        const auto registry = nlohmann::json::parse(text(settings.control_net_models), nullptr, false);
+        if (maps.empty() || image.control_image.data || !ids.is_array() || !registry.is_object() ||
+            ids.size() != maps.size() || size_t(image.control_strengths_count) != maps.size() ||
+            (image.control_prompt_priorities_count != 0 && size_t(image.control_prompt_priorities_count) != maps.size()))
+            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "control models, images, and strengths must match");
+
+        const auto load_options = arguments(loader_options(settings, SDBackendModule::CONTROL_NET, request.definition));
+        std::string positive = "positive";
+        std::string negative = "negative";
+        std::string preparation;
+        std::string conditioning;
+        for (size_t i = 0; i < maps.size(); ++i) {
+            const auto& id = ids[i];
+            if (!id.is_string())
+                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "invalid ControlNet model ID");
+            const auto registered = registry.find(id.get_ref<const std::string&>());
+            if (registered == registry.end() || !registered->is_string())
+                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "unregistered ControlNet model ID");
+
+            const auto strength = image.control_strengths[i];
+            const auto prompt_priority = image.control_prompt_priorities_count ? image.control_prompt_priorities[i] : 0;
+            if (sd_tensor_dim(maps[i], 1) != image.init_image.width ||
+                sd_tensor_dim(maps[i], 2) != image.init_image.height ||
+                !std::isfinite(strength) || strength < 0 || strength > 2)
+                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "invalid control map dimensions or strength");
+            if (prompt_priority != 0 && prompt_priority != 1)
+                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "control prompt priority must be boolean");
+
+            const auto suffix = std::to_string(i);
+            const auto input = "input_control_" + suffix;
+            const auto path = "control_path_" + suffix;
+            const auto scale = "control_strength_" + suffix;
+            const auto model = "control_model_" + suffix;
+            const auto pixels = "control_pixels_" + suffix;
+            const auto next_positive = "controlled_positive_" + suffix;
+            const auto next_negative = "controlled_negative_" + suffix;
+            bind_tensor(request.program, input, maps[i]);
+            request.values[path] = *registered;
+            request.values[scale] = strength;
+            preparation += "    " + pixels + " = image::to_f32(fit_canvas(" + input +
+                           ", width, height, mode = \"nearest\"), channels = 3)\n";
+            preparation += "    " + model + " = controlnet::load(" + path + load_options + ")\n";
+            const auto args = ", " + model + ", " + pixels + ", strength = " + scale +
+                              (prompt_priority ? ", prompt_priority = true" : "") + ")\n";
+            conditioning += "    " + next_positive + " = controlnet::apply(" + positive + args;
+            conditioning += "    " + next_negative + " = controlnet::apply(" + negative + args;
+            positive = next_positive;
+            negative = next_negative;
+        }
+
+        request.fields["multi_control_preparation"]  = std::move(preparation);
+        request.fields["multi_control_conditioning"] = std::move(conditioning);
+        request.fields["positive_condition"]         = std::move(positive);
+        request.fields["negative_condition"]         = std::move(negative);
+    }
+
     static void image_control(GenerationTemplate& request) {
+        if (request.image.control_images_count > 0 || request.image.control_model_ids ||
+            request.image.control_strengths_count > 0 || request.image.control_prompt_priorities_count > 0) {
+            image_control_list(request);
+            return;
+        }
+
         const auto version = request.definition.version;
         if (!request.image.control_image.data) {
             if (version == VERSION_FLUX_CONTROLS) {
@@ -178,7 +249,8 @@ namespace sd::api {
         const bool inpaint            = sd_version_is_inpaint(version);
         const bool mask               = bound_tensor(request.options, "mask_image");
         const bool refs               = request.image.ref_images_count > 0;
-        const bool control            = request.image.control_image.data;
+        const bool multi_control      = request.image.control_images_count > 0;
+        const bool control            = request.image.control_image.data || multi_control;
         const bool native_control     = version == VERSION_FLUX_CONTROLS || version == VERSION_FLEX_2;
         const auto image_scale        = request.image.sample_params.guidance.img_cfg;
         const bool reference_guidance = refs && supports_reference_image_guidance(version);
@@ -190,6 +262,7 @@ namespace sd::api {
         const bool image_guidance = (inpaint || sd_version_is_control(version) || (sd_version_is_unet_edit(version) && refs) || reference_guidance) && std::isfinite(image_scale) && image_scale != 1.f;
         request.flags             = {
             {"has_init", bool(request.image.init_image.data)}, {"has_mask", mask}, {"mask_stage", mask || inpaint}, {"references", refs}, {"unet_edit", sd_version_is_unet_edit(version)}, {"inpaint_model", inpaint}, {"flux_fill", version == VERSION_FLUX_FILL}, {"flex", version == VERSION_FLEX_2}, {"control_image", control}, {"native_control", native_control}, {"controlnet", control && !native_control}, {"z_control", control && sd_version_is_z_image(version)}, {"image_guidance", image_guidance}, {"minit2i", sd_version_is_minit2i(version)}, {"ming", version == VERSION_MING_IMAGE}, {"ideogram", sd_version_is_ideogram4(version)}, {"separate_negative_model", false}, {"sdxl_zero", sd_version_is_sdxl(version) && text(request.image.negative_prompt).empty() && prediction != EDM_V_PRED}, {"layered", version == VERSION_QWEN_IMAGE_LAYERED}, {"ph3", version == VERSION_P_H3_IMAGE}, {"h3_reference_noise", version == VERSION_MINIMAX_H3_IMAGE && refs}, {"custom_sigmas", request.image.sample_params.custom_sigmas_count > 0}};
+        request.flags["multi_control"]            = multi_control;
         request.fields["predictor_core"]          = request.fields["predictor_options"];
         request.flags["raw_reference"]            = version == VERSION_SD1_PIX2PIX;
         request.flags["reference_image_guidance"] = reference_guidance && image_guidance;

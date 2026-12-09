@@ -22,6 +22,7 @@ namespace sd::dgl::models {
         float strength;
         float start_sigma;
         float end_sigma;
+        bool prompt_priority = false;
     };
 
     struct ControlBindings {

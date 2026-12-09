@@ -88,8 +88,11 @@ namespace sd::dgl {
         auto hint               = std::shared_ptr<const sd::Tensor<float>>(object<sd_tensor_t>(args, "hint"), &float_tensor(args, "hint"));
         const auto type         = str_to_sd_control_type(get_string(args, "type").c_str());
         const auto [start, end] = sigma_window(args);
+        const auto prompt_priority = get_bool(args, "prompt_priority");
+        if (prompt_priority && model->version() != VERSION_SD1_INPAINT)
+            throw std::runtime_error("ControlNet prompt priority requires SD 1.x inpainting");
         model->validate_hint(*hint, type);
-        controls->entries.push_back({std::move(model), std::move(hint), type, float(get_number(args, "strength")), start, end});
+        controls->entries.push_back({std::move(model), std::move(hint), type, float(get_number(args, "strength")), start, end, prompt_priority});
         fields.insert_or_assign("controls", Value::object(std::move(controls)));
         return Value::dict(std::move(fields));
     }

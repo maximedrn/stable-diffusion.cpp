@@ -588,7 +588,7 @@ namespace sd::dgl {
         controlled_condition.same_type_as = "condition";
         registry["controlnet::apply"]     = make_operation(
             {required("condition", Kind::Dict), required("model", Kind::ControlNet), required("hint", Kind::Tensor),
-             number("strength", 0, 100, 1), start_sigma, end_sigma,
+             number("strength", 0, 100, 1), start_sigma, end_sigma, optional("prompt_priority", Kind::Boolean, false),
              optional("type", Kind::String, "none")},
             std::move(controlled_condition), apply_controlnet);
         OutputSignature adapted_condition{{Kind::Dict}, {{"ip_adapters", {Kind::IPAdapterBindings}}}};
