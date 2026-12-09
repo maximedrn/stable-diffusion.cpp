@@ -95,6 +95,17 @@ static void update_job_progress(AsyncGenerationJob& job, const char* stage, cons
     progress.completed   = completed;
     progress.total       = total;
     progress.unit        = unit;
+    // The platform reports a single counter across batch and hires passes.
+    if (job.kind == AsyncJobKind::ImgGen && std::string_view(stage) == "sampling" && total > 0) {
+        if (sample_pass > progress.sampling_pass) {
+            progress.finished_sampling_steps += progress.sampling_pass_total;
+            progress.sampling_pass = sample_pass;
+        }
+        if (sample_pass == progress.sampling_pass) {
+            progress.sampling_pass_total = total;
+            progress.sampling_step = std::max(progress.sampling_step, progress.finished_sampling_steps + completed);
+        }
+    }
 }
 
 static void finish_job_progress(AsyncGenerationJob& job) {
@@ -265,6 +276,9 @@ json make_async_job_json(const AsyncJobManager& manager, const AsyncGenerationJo
         const auto end       = progress.finished == std::chrono::steady_clock::time_point{}
                                    ? std::chrono::steady_clock::now()
                                    : progress.finished;
+        result["progress_step"] = progress.sampling_step;
+        result["progress_steps"] = std::max(progress.expected_sampling_steps,
+                                           progress.finished_sampling_steps + progress.sampling_pass_total);
         result["progress"]   = {
             {"stage", progress.stage},
             {"detail", progress.detail},
@@ -367,6 +381,20 @@ static bool prepare_native_job(ServerRuntime& runtime, AsyncGenerationJob& job, 
     }
 }
 
+static int64_t expected_image_sampling_steps(const SDGenerationParams& params) {
+    const int64_t steps = params.custom_sigmas && params.custom_sigmas->size() > 1
+                              ? static_cast<int64_t>(params.custom_sigmas->size() - 1)
+                              : params.sample_params.sample_steps.value_or(0);
+    int64_t per_image = steps;
+    if (params.hires_enabled.value_or(false)) {
+        const int hires_steps = params.hires_steps.value_or(0);
+        per_image += params.hires_custom_sigmas && params.hires_custom_sigmas->size() > 1
+                         ? static_cast<int64_t>(params.hires_custom_sigmas->size() - 1)
+                         : (hires_steps > 0 ? hires_steps : steps);
+    }
+    return std::max(1, params.batch_count.value_or(1)) * per_image;
+}
+
 bool execute_img_gen_job(ServerRuntime& runtime,
                          AsyncGenerationJob& job,
                          std::vector<std::string>& output_images,
@@ -379,6 +407,10 @@ bool execute_img_gen_job(ServerRuntime& runtime,
         std::lock_guard<std::mutex> lock(*runtime.sd_ctx_mutex);
         if (!prepare_native_job(runtime, job, error_message)) {
             return false;
+        }
+        {
+            std::lock_guard<std::mutex> progress_lock(job.progress_mutex);
+            job.progress.expected_sampling_steps = expected_image_sampling_steps(job.img_gen.gen_params);
         }
         JobProgressGuard progress(runtime.sd_ctx, job);
         if (progress.status() != SD_STATUS_OK) {

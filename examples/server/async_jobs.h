@@ -39,6 +39,11 @@ struct AsyncJobProgress {
     int sample_pass                                     = 0;
     int64_t completed                                   = 0;
     int64_t total                                       = 0;
+    int sampling_pass                                  = 0;
+    int64_t sampling_pass_total                        = 0;
+    int64_t finished_sampling_steps                    = 0;
+    int64_t sampling_step                              = 0;
+    int64_t expected_sampling_steps                    = 0;
     std::chrono::steady_clock::time_point stage_started = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point finished{};
 };
