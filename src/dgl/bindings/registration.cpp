@@ -658,6 +658,7 @@ namespace sd::dgl {
             required("start", Kind::Tensor), required("sigmas", Kind::Tensor), required("predict", Kind::Predictor),
             required("rng", Kind::Rng), choice("method", std::move(sample_methods), "euler"), number("eta", 0, 100, 1),
             optional("base", Kind::Tensor), optional("denoise_mask", Kind::Tensor), optional("mask_input", Kind::Boolean, false),
+            optional("color_guide_mask", Kind::Tensor), number("color_guide_strength", 0, 1, 0),
             optional("extra_args", Kind::String, ""),
             optional("finish", Kind::Boolean),
             optional("cache", Kind::Dict), optional("observer", Kind::SamplingObserver)};

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
 #include "core/file_access.h"
 #include "core/image_geometry.h"
@@ -140,6 +141,54 @@ namespace sd::api {
             request.fields["negative_predictor_options"] += ", concat = inpaint_condition";
         }
         request.fields["sample_options"] += inpaint ? ", base = base, denoise_mask = denoise_mask" : ", base = base, denoise_mask = mask_latent";
+        if (request.definition.version != VERSION_SD1_INPAINT || !mask)
+            return;
+        float strength = 0.f;
+        for (const auto& [key, value] : parse_key_value_args(request.image.sample_params.extra_sample_args)) {
+            if (key != "inpaint_color_guide")
+                continue;
+            if (!parse_strict_float(value, strength) || !std::isfinite(strength) || strength < 0.f || strength > 1.f)
+                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "inpaint_color_guide must be between zero and one");
+        }
+        if (strength > 0.f) {
+            request.values["inpaint_color_guide"] = strength;
+            request.fields["sample_options"] += ", color_guide_strength = inpaint_color_guide, color_guide_mask = mask_latent";
+        }
+    }
+
+    static void inpaint_reference_appearance(GenerationTemplate& request) {
+        request.flags["inpaint_reference_appearance"] = false;
+        if (request.definition.version != VERSION_SD1_INPAINT ||
+            !bound_tensor(request.options, "mask_image"))
+            return;
+
+        float strength = 0.f;
+        for (const auto& [key, value] : parse_key_value_args(request.image.sample_params.extra_sample_args)) {
+            if (key == "inpaint_reference_strength" &&
+                (!parse_strict_float(value, strength) || !std::isfinite(strength) || strength < 0.f || strength > 1.f))
+                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "inpaint_reference_strength must be between zero and one");
+        }
+        if (strength == 0.f)
+            return;
+
+        constexpr char adapter_filename[] = "ip-adapter-plus_sd15.safetensors";
+        const char* vision = request.context.model.config.context.clip_vision_path;
+        if (text(vision).empty())
+            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "inpaint reference strength requires --clip_vision with CLIP Vision H");
+        const auto adapter = std::filesystem::u8path(vision).parent_path() / adapter_filename;
+
+        request.flags["inpaint_reference_appearance"] = true;
+        request.values["appearance_strength"] = strength;
+        request.values["appearance_vision_path"] = vision;
+        request.values["appearance_adapter_path"] = adapter.generic_u8string();
+        request.fields["appearance_positive_condition"] = request.fields["positive_condition"];
+        request.fields["appearance_negative_condition"] = request.fields["negative_condition"];
+        request.fields["positive_condition"] = "appearance_positive";
+        request.fields["negative_condition"] = "appearance_negative";
+        if (request.flags.at("image_guidance").get<bool>()) {
+            request.fields["appearance_image_only_condition"] = request.fields["image_only_condition"];
+            request.fields["image_only_condition"] = "appearance_image_only";
+        }
     }
 
     static void image_control_list(GenerationTemplate& request) {
@@ -314,6 +363,7 @@ namespace sd::api {
             else
                 request.fields["negative_predictor_options"] += ", concat = image_unconditional_concat";
         }
+        inpaint_reference_appearance(request);
         if (sd_version_is_sefi_image(version)) {
             request.fields["entry"] = "image_sefi";
             auto options            = nlohmann::json::object();
