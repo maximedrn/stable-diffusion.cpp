@@ -32,7 +32,9 @@ fn main({{inputs}}) {
     image_unconditional_concat = tensor::zeros_like(edit_latent)
 {% endif %}
 {% endif %}
-{% if flags.control_image %}
+{% if flags.multi_control %}
+{{multi_control_preparation}}
+{% elif flags.control_image %}
     control_pixels = image::to_f32(fit_canvas(input_control, width, height, mode = "nearest"), channels = 3)
 {% if flags.native_control %}
     control_latent = {{from_vae}}(vae, vae_encode(vae, control_pixels, rng = encode_rng{{vae_run_options}}))
